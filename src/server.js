@@ -5,12 +5,16 @@
 
 const express = require('express');
 const taskRoutes = require('./routes/tasks');
+const { requestLogger } = require('./middleware/logger');
 
 function createApp() {
   const app = express();
 
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
+
+  // Request logger — logs every HTTP request with method, path, status, duration
+  app.use(requestLogger());
 
   // Health check endpoint (used by CI pipeline)
   app.get('/health', (req, res) => {
