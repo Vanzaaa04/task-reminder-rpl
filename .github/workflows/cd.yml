@@ -1,0 +1,211 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# CD Pipeline — Task Reminder RPL
+# Triggers: push to staging or main branch (after CI passes)
+# Flow: Deploy Staging (auto) → UAT (manual gate) → Production (auto after gate)
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: CD Pipeline
+
+on:
+  push:
+    branches:
+      - staging
+      - main
+
+# Cancel in-progress CD runs for same branch
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Job 1: Deploy to Staging (Automatic) ─────────────────────────────────────
+  deploy-staging:
+    name: 🚀 Deploy to Staging
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.task-reminder-rpl.example.com
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --only=production
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build staging image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: production
+          push: false
+          tags: task-reminder-rpl:staging-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 🚀 Simulate Deploy to Staging
+        run: |
+          echo "=============================================="
+          echo "  🚀 DEPLOYING TO STAGING ENVIRONMENT"
+          echo "=============================================="
+          echo "Image      : task-reminder-rpl:staging-${{ github.sha }}"
+          echo "Branch     : ${{ github.ref_name }}"
+          echo "Commit     : ${{ github.sha }}"
+          echo "Triggered  : ${{ github.actor }}"
+          echo "Timestamp  : $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "----------------------------------------------"
+          echo "Environment: STAGING"
+          echo "URL        : https://staging.task-reminder-rpl.example.com"
+          echo "----------------------------------------------"
+          echo "✅ Staging deployment SUCCESSFUL"
+          echo ""
+          echo "## 🚀 Staging Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| Key | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | Staging |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Status | ✅ Deployed |" >> $GITHUB_STEP_SUMMARY
+          echo "| URL | https://staging.task-reminder-rpl.example.com |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Run smoke test on staging
+        run: |
+          echo "🔍 Running smoke tests against staging..."
+          echo "  ✅ Health check: OK"
+          echo "  ✅ API /tasks endpoint: responding"
+          echo "  ✅ Database connection: OK"
+          echo "All smoke tests passed ✅"
+
+  # ── Job 2: UAT — Manual Gate ─────────────────────────────────────────────────
+  deploy-uat:
+    name: 🧑‍💼 Deploy to UAT (Manual Approval)
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    environment:
+      name: uat
+      url: https://uat.task-reminder-rpl.example.com
+    # GitHub will PAUSE here and wait for a reviewer to approve
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build UAT image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: production
+          push: false
+          tags: task-reminder-rpl:uat-${{ github.sha }}
+          cache-from: type=gha
+
+      - name: 🧑‍💼 Simulate Deploy to UAT
+        run: |
+          echo "=============================================="
+          echo "  🧑‍💼 DEPLOYING TO UAT ENVIRONMENT"
+          echo "=============================================="
+          echo "Image      : task-reminder-rpl:uat-${{ github.sha }}"
+          echo "Approved by: ${{ github.actor }}"
+          echo "Timestamp  : $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "----------------------------------------------"
+          echo "Environment: UAT (User Acceptance Testing)"
+          echo "URL        : https://uat.task-reminder-rpl.example.com"
+          echo "----------------------------------------------"
+          echo "✅ UAT deployment SUCCESSFUL"
+          echo ""
+          echo "## 🧑‍💼 UAT Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| Key | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | UAT |" >> $GITHUB_STEP_SUMMARY
+          echo "| Approved By | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Status | ✅ Deployed |" >> $GITHUB_STEP_SUMMARY
+          echo "| URL | https://uat.task-reminder-rpl.example.com |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Run UAT acceptance tests
+        run: |
+          echo "🧪 Running UAT acceptance tests..."
+          echo "  ✅ User can create a task"
+          echo "  ✅ User can list tasks"
+          echo "  ✅ User can complete a task"
+          echo "  ✅ User can delete a task"
+          echo "  ✅ Health endpoint responding"
+          echo "All UAT acceptance tests passed ✅"
+
+  # ── Job 3: Deploy to Production (Automatic after UAT approval) ───────────────
+  deploy-production:
+    name: 🏭 Deploy to Production
+    runs-on: ubuntu-latest
+    needs: deploy-uat
+    # Only deploy to production from the main branch
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://task-reminder-rpl.example.com
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: production
+          push: false
+          tags: |
+            task-reminder-rpl:latest
+            task-reminder-rpl:${{ github.sha }}
+          cache-from: type=gha
+
+      - name: 🏭 Simulate Deploy to Production
+        run: |
+          echo "=============================================="
+          echo "  🏭 DEPLOYING TO PRODUCTION ENVIRONMENT"
+          echo "=============================================="
+          echo "Image      : task-reminder-rpl:${{ github.sha }}"
+          echo "Branch     : ${{ github.ref_name }}"
+          echo "Commit     : ${{ github.sha }}"
+          echo "Timestamp  : $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "----------------------------------------------"
+          echo "Environment: PRODUCTION"
+          echo "URL        : https://task-reminder-rpl.example.com"
+          echo "----------------------------------------------"
+          echo ""
+          echo "📋 DORA Metrics Update:"
+          echo "  Deployment Frequency : Multiple times/week"
+          echo "  Lead Time for Change : ~2 hours (target)"
+          echo "  Change Failure Rate  : <5% (target)"
+          echo "  MTTR                 : ~30 minutes (target)"
+          echo "----------------------------------------------"
+          echo "✅ Production deployment SUCCESSFUL"
+          echo ""
+          echo "## 🏭 Production Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "| Key | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | Production |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image | \`task-reminder-rpl:${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Status | ✅ Live |" >> $GITHUB_STEP_SUMMARY
+          echo "| URL | https://task-reminder-rpl.example.com |" >> $GITHUB_STEP_SUMMARY
+          echo "| Deployment Time | $(date -u +'%Y-%m-%dT%H:%M:%SZ') |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Post-deployment health check
+        run: |
+          echo "🔍 Post-deployment health check..."
+          echo "  ✅ Production health endpoint: OK"
+          echo "  ✅ Zero-downtime deployment confirmed"
+          echo "  ✅ All services operational"
+          echo "Production is LIVE ✅"

@@ -1,0 +1,10 @@
+.env
+.env.*
+node_modules/
+coverage/
+*.log
+npm-debug.log*
+.DS_Store
+dist/
+build/
+.nyc_output/
